@@ -1,0 +1,54 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  check-test-build:
+    name: blood check + test + builds
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Install Clang and wasm-ld
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y clang lld
+
+      - name: Install Blood 0.0.28
+        run: |
+          curl -fsSL https://blood-lang.org/install.sh | sh -s -- --version 0.0.28
+          echo "$HOME/.blood/bin" >> "$GITHUB_PATH"
+
+      - name: Show Blood version
+        run: blood --version
+
+      - name: Typecheck (blood check)
+        working-directory: task-board
+        run: blood check
+
+      - name: Run tests (blood test)
+        working-directory: task-board
+        run: blood test
+
+      - name: Build Move island (WASM)
+        working-directory: task-board
+        run: >-
+          blood build task_board.bw_call -o public/task_move.wasm
+          --emit cdylib --target wasm32-unknown-unknown --opt z --lto full
+
+      - name: Build server
+        working-directory: task-board
+        run: blood build task_board.main -o target/task-board
