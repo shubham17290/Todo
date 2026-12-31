@@ -1,0 +1,61 @@
+/// `/api/boards` routes. Handlers only read the request, call `src/db/`
+/// queries, and return JSON — no SQL here.
+namespace task_board
+
+pub fn json_error(status: u16, message: str) -> http.Response {
+    http.Response.text(status, "{\"error\":${std.json.encode(message)}}")
+        .with_content_type("application/json; charset=utf-8")
+}
+
+pub fn parse_id(raw: str) -> Option<i64> {
+    let parsed: Option<i64> = try std.num.parse_i64(raw)
+    match parsed {
+        .Some(id) => if id > 0i64 { .Some(id) } else { .None },
+        .None => .None,
+    }
+}
+
+pub fn clean_text(raw: str) -> Option<str> {
+    let text = raw.trim()
+    if text.is_empty() || text.len() > 280u64 { .None } else { .Some(move text) }
+}
+
+/// GET /api/boards
+pub fn handle_list_boards() -> http.Response needs { sql.Db } {
+    let boards = list_boards() catch { _ => return json_error(500u16, "db error") }
+    http.Response.json(200u16, boards)
+}
+
+/// POST /api/boards  { "name": "..." }
+pub fn handle_create_board(req: http.Request) -> http.Response needs { sql.Db, std.sys.Clock } {
+    let raw = std.text.from_utf8_lossy(req.body_bytes())
+    let input = std.json.decode<NewBoard>(raw) catch {
+        _ => return json_error(400u16, "invalid JSON body"),
+    }
+    let .Some(name) = clean_text(input.name) else {
+        return json_error(400u16, "name is required (max 280 chars)")
+    }
+    let board = create_board(name) catch { _ => return json_error(500u16, "db error") }
+    http.Response.json(201u16, board)
+}
+
+/// GET /api/boards/{id}
+pub fn handle_get_board(req: http.Request) -> http.Response needs { sql.Db } {
+    let .Some(id) = parse_id(req.param(0u64) ?? "") else {
+        return json_error(400u16, "invalid board id")
+    }
+    let board = get_board(id) catch { _ => return json_error(500u16, "db error") }
+    match board {
+        .Some(b) => http.Response.json(200u16, b),
+        .None => json_error(404u16, "board not found"),
+    }
+}
+
+/// DELETE /api/boards/{id}  (also deletes its tasks)
+pub fn handle_delete_board(req: http.Request) -> http.Response needs { sql.Db } {
+    let .Some(id) = parse_id(req.param(0u64) ?? "") else {
+        return json_error(400u16, "invalid board id")
+    }
+    let deleted = delete_board(id) catch { _ => return json_error(500u16, "db error") }
+    if deleted { http.Response.no_content() } else { json_error(404u16, "board not found") }
+}

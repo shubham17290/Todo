@@ -1,0 +1,15 @@
+.blood/
+target/
+data/*.db
+data/*.db-journal
+data/*.db-wal
+data/*.db-shm
+public/*.wasm
+*.exe
+*.dll
+*.pdb
+*.lib
+*.exp
+*.o
+*.obj
+/task_board

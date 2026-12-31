@@ -1,0 +1,29 @@
+/// Task board: server-rendered boards/tasks on SQLite, with a small WASM
+/// island only for the task "Move" buttons.
+/// Note: `blood new` generates `package.blood` (not `blood.toml`).
+Package {
+    name: "task_board"
+    version: "0.1.0"
+    src: "."
+    entry: "task_board.main"
+    toolchain: "0.0.28"
+    caps: [.Clock, .Env, .Fs, .Net, .Process, .Random, .Scheduler, .Stdio]
+    ffi: Ffi { symbols: ["bw_call"] }
+    deps: [
+        Dep { name: "http", source: .Blood, caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }
+        Dep { name: "sql", source: .Blood, caps: [.Clock] }
+        Dep { name: "sql.sqlite", source: .Blood, caps: [.Clock, .Fs, .Random, .Stdio] }
+        Dep { name: "web", source: .Git { url: "https://github.com/anomalyco/blood-web.git", rev: "8c56cafee160479ff97fb72e04dc73f2e72e4ba1", path: "pkg/web" } }
+        Dep { name: "web.http", source: .Git { url: "https://github.com/anomalyco/blood-web.git", rev: "8c56cafee160479ff97fb72e04dc73f2e72e4ba1", path: "pkg/web/http" }, caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }
+    ]
+    batches: [
+        Batch { name: "tests", marks: [.Test, .Leaf], include: ["tests/**"] }
+        Batch { name: "src", include: ["src/**"] }
+    ]
+    grants: [
+        Grant { via: ["http", "schedule"], source: .Blood, caps: [.Clock] }
+        Grant { via: ["http", "tls"], source: .Blood, caps: [.Fs] }
+        Grant { via: ["http", "tls.io"], source: .Blood, caps: [.Fs, .Net] }
+        Grant { via: ["sql.sqlite", "bsqlite"], source: .Blood, caps: [.Clock, .Fs, .Random, .Stdio] }
+    ]
+}

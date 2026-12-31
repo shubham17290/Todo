@@ -1,0 +1,103 @@
+/// `/api/boards/{id}/tasks` routes. Handlers only read the request, call
+/// `src/db/` queries, and return JSON — no SQL here.
+namespace task_board
+
+priv fn board_or_404(board_id: i64) -> Option<Board> needs { sql.Db } {
+    get_board(board_id) catch { _ => .None }
+}
+
+/// GET /api/boards/{id}/tasks
+pub fn handle_list_tasks(req: http.Request) -> http.Response needs { sql.Db } {
+    let .Some(board_id) = parse_id(req.param(0u64) ?? "") else {
+        return json_error(400u16, "invalid board id")
+    }
+    if board_or_404(board_id) is .None { return json_error(404u16, "board not found") }
+    let tasks = list_tasks(board_id) catch { _ => return json_error(500u16, "db error") }
+    http.Response.json(200u16, tasks)
+}
+
+/// POST /api/boards/{id}/tasks  { "title": "..." }
+pub fn handle_create_task(req: http.Request) -> http.Response needs { sql.Db, std.sys.Clock } {
+    let .Some(board_id) = parse_id(req.param(0u64) ?? "") else {
+        return json_error(400u16, "invalid board id")
+    }
+    if board_or_404(board_id) is .None { return json_error(404u16, "board not found") }
+    let raw = std.text.from_utf8_lossy(req.body_bytes())
+    let input = std.json.decode<NewTask>(raw) catch {
+        _ => return json_error(400u16, "invalid JSON body"),
+    }
+    let .Some(title) = clean_text(input.title) else {
+        return json_error(400u16, "title is required (max 280 chars)")
+    }
+    let task = create_task(board_id, title) catch { _ => return json_error(500u16, "db error") }
+    http.Response.json(201u16, task)
+}
+
+/// PATCH /api/boards/{id}/tasks/{task_id}  { "title": "...", "status": "doing" }
+pub fn handle_patch_task(req: http.Request) -> http.Response needs { sql.Db } {
+    let .Some(board_id) = parse_id(req.param(0u64) ?? "") else {
+        return json_error(400u16, "invalid board id")
+    }
+    let .Some(task_id) = parse_id(req.param(1u64) ?? "") else {
+        return json_error(400u16, "invalid task id")
+    }
+    let raw = std.text.from_utf8_lossy(req.body_bytes())
+    let input = std.json.decode<PatchTask>(raw) catch {
+        _ => return json_error(400u16, "invalid JSON body"),
+    }
+    if !input.status.is_empty() && !valid_status(input.status) {
+        return json_error(400u16, "status must be todo, doing or done")
+    }
+    let title = if input.title.is_empty() {
+        ""
+    } else {
+        match clean_text(input.title) {
+            .Some(t) => t,
+            .None => return json_error(400u16, "title is required (max 280 chars)"),
+        }
+    }
+    let task = update_task(board_id, task_id, title, input.status) catch {
+        _ => return json_error(500u16, "db error"),
+    }
+    match task {
+        .Some(t) => http.Response.json(200u16, t),
+        .None => json_error(404u16, "task not found"),
+    }
+}
+
+/// POST /api/boards/{id}/tasks/{task_id}/move  { "direction": "left" | "right" }
+/// This is what the Move island calls.
+pub fn handle_move_task(req: http.Request) -> http.Response needs { sql.Db } {
+    let .Some(board_id) = parse_id(req.param(0u64) ?? "") else {
+        return json_error(400u16, "invalid board id")
+    }
+    let .Some(task_id) = parse_id(req.param(1u64) ?? "") else {
+        return json_error(400u16, "invalid task id")
+    }
+    let raw = std.text.from_utf8_lossy(req.body_bytes())
+    let input = std.json.decode<MoveTask>(raw) catch {
+        _ => return json_error(400u16, "invalid JSON body"),
+    }
+    if input.direction != "left" && input.direction != "right" {
+        return json_error(400u16, "direction must be left or right")
+    }
+    let task = move_task(board_id, task_id, input.direction) catch {
+        _ => return json_error(500u16, "db error"),
+    }
+    match task {
+        .Some(t) => http.Response.json(200u16, t),
+        .None => json_error(404u16, "task not found"),
+    }
+}
+
+/// DELETE /api/boards/{id}/tasks/{task_id}
+pub fn handle_delete_task(req: http.Request) -> http.Response needs { sql.Db } {
+    let .Some(board_id) = parse_id(req.param(0u64) ?? "") else {
+        return json_error(400u16, "invalid board id")
+    }
+    let .Some(task_id) = parse_id(req.param(1u64) ?? "") else {
+        return json_error(400u16, "invalid task id")
+    }
+    let deleted = delete_task(board_id, task_id) catch { _ => return json_error(500u16, "db error") }
+    if deleted { http.Response.no_content() } else { json_error(404u16, "task not found") }
+}

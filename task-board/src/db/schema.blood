@@ -1,0 +1,19 @@
+/// SQLite schema. DB code stays in `src/db/`; route handlers never write SQL.
+namespace task_board
+
+/// Creates the `boards` and `tasks` tables if they do not exist yet.
+/// Safe to call on every startup.
+pub fn init_db() needs { sql.Db } fails { sql.Error } {
+    let _ = sql.exec(
+        "CREATE TABLE IF NOT EXISTS boards (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL, created_at INTEGER NOT NULL)",
+        [],
+    )?
+    let _ = sql.exec(
+        "CREATE TABLE IF NOT EXISTS tasks (id INTEGER PRIMARY KEY AUTOINCREMENT, board_id INTEGER NOT NULL REFERENCES boards(id), title TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'todo', created_at INTEGER NOT NULL)",
+        [],
+    )?
+    let _ = sql.exec(
+        "CREATE INDEX IF NOT EXISTS idx_tasks_board ON tasks (board_id, status, id)",
+        [],
+    )?
+}

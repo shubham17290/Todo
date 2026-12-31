@@ -1,0 +1,56 @@
+/// Server-rendered board list page (`GET /`). No island, no JS needed:
+/// the create-board form is a plain HTML form POST.
+namespace task_board
+
+pub fn page_head(title: str, island: bool) -> web.Head {
+    let more: Vec<web.Head.Tag> = []
+    if island {
+        more.push(web.Head.Tag.script("/assets/blood-tap.min.js", true))
+        more.push(web.Head.Tag.script("/assets/blood-boot.min.js", true))
+    }
+    web.Head {
+        title,
+        description: "Task boards in Blood: SQLite, server-rendered pages, one small WASM island.",
+        styles: ["/assets/styles.css"],
+        preload: if island { "/assets/task_move.wasm" } else { "" },
+        more: move more,
+    }
+}
+
+pub fn render_board_list(boards: Vec<Board>) -> http.Response {
+    web.http.page(page_head("Task boards", false), .Static) { v =>
+        v.main(class: "page") { v =>
+            v.header(class: "topbar") { v =>
+                v.h1 { v => v.text("Task boards") }
+            }
+            if boards.is_empty() {
+                v.p(class: "empty") { v => v.text("No boards yet. Create your first one below.") }
+            } else {
+                v.ul(class: "board-list") { v =>
+                    for i in 0..boards.len() {
+                        let board = boards[i]
+                        let row_key = "board-${board.id}"
+                        v.li(key: row_key, class: "board-list__item") { v =>
+                            v.link("/boards/${board.id}", class: "board-list__link") { v =>
+                                v.text(board.name)
+                            }
+                        }
+                    }
+                }
+            }
+            v.form("new-board", "/boards", { move _f => () }) { v =>
+                v.class("create-form")
+                v.field(
+                    "name",
+                    "Board name",
+                    "",
+                    name: "name",
+                    class: "create-form__input",
+                    placeholder: "New board name",
+                    required: true,
+                ) { move _val => () }
+                v.submit("Create board", class: "btn")
+            }
+        }
+    }
+}

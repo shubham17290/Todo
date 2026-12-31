@@ -1,0 +1,73 @@
+/// Basic CRUD tests for boards/tasks against an in-memory SQLite database.
+/// Run with: blood test
+namespace task_board
+
+test "board CRUD: create, list, get, delete" {
+    provide { std.sys.Clock.Live, std.sys.Random.Live, sql.sqlite.Memory } {
+        init_db()?
+        assert list_boards()?.is_empty()
+
+        let board = create_board("Personal")?
+        assert board.id > 0i64
+        assert board.name == "Personal"
+
+        let other = create_board("Work")?
+        assert list_boards()?.len() == 2u64
+        assert get_board(board.id)? == .Some(board.clone())
+        assert get_board(9999i64)? is .None
+
+        assert delete_board(board.id)?
+        assert !delete_board(board.id)?
+        assert list_boards()?.len() == 1u64
+        assert get_board(other.id)? is .Some(_)
+    }
+}
+
+test "task CRUD: create, list, update, move, delete" {
+    provide { std.sys.Clock.Live, std.sys.Random.Live, sql.sqlite.Memory } {
+        init_db()?
+        let board = create_board("Personal")?
+        let other = create_board("Work")?
+
+        let task = create_task(board.id, "Write tests")?
+        assert task.status == STATUS_TODO
+        let second = create_task(board.id, "Ship it")?
+        assert list_tasks(board.id)?.len() == 2u64
+        assert list_tasks(other.id)?.is_empty()
+        // A task is only visible on its own board.
+        assert get_task(other.id, task.id)? is .None
+
+        // Move right: todo -> doing -> done -> stays done.
+        assert move_task(board.id, task.id, "right")? is .Some(t) && t.status == STATUS_DOING
+        assert move_task(board.id, task.id, "right")? is .Some(t) && t.status == STATUS_DONE
+        assert move_task(board.id, task.id, "right")? is .Some(t) && t.status == STATUS_DONE
+        // Move left: done -> doing.
+        assert move_task(board.id, task.id, "left")? is .Some(t) && t.status == STATUS_DOING
+        assert move_task(board.id, 9999i64, "right")? is .None
+
+        // Patch title only, then status only.
+        let renamed = update_task(board.id, second.id, "Ship it today", "")?
+        assert renamed is .Some(t) && t.title == "Ship it today" && t.status == STATUS_TODO
+        let moved = update_task(board.id, second.id, "", STATUS_DONE)?
+        assert moved is .Some(t) && t.title == "Ship it today" && t.status == STATUS_DONE
+
+        assert delete_task(board.id, second.id)?
+        assert !delete_task(board.id, second.id)?
+        assert list_tasks(board.id)?.len() == 1u64
+
+        // Deleting a board deletes its tasks too.
+        assert delete_board(board.id)?
+        assert list_tasks(board.id)?.is_empty()
+    }
+}
+
+test "status helpers: columns, labels, edges" {
+    assert status_columns() == [STATUS_TODO, STATUS_DOING, STATUS_DONE]
+    assert status_label(STATUS_TODO) == "To do"
+    assert valid_status("doing")
+    assert !valid_status("archived")
+    assert status_right(STATUS_TODO) == STATUS_DOING
+    assert status_right(STATUS_DONE) == STATUS_DONE
+    assert status_left(STATUS_DONE) == STATUS_DOING
+    assert status_left(STATUS_TODO) == STATUS_TODO
+}

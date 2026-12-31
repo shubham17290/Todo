@@ -1,0 +1,92 @@
+/// The only island on the board page: the "Move" buttons for one task.
+/// Everything else is server-rendered. On click it POSTs to the move API
+/// and reloads the page so the server re-renders the columns.
+namespace task_board
+
+@derive(Eq, Show, Default, web.Wire)
+pub struct MoveProps {
+    pub board_id: i64 = 0i64
+    pub task_id: i64 = 0i64
+    pub status: str = "todo"
+}
+
+@derive(Eq, Show, Default, web.Wire)
+pub struct MoveState {
+    pub board_id: i64 = 0i64
+    pub task_id: i64 = 0i64
+    pub status: str = "todo"
+    pub busy: bool = false
+    pub error: str = ""
+}
+
+pub enum MoveMsg {
+    Move(str)
+    Moved(Result<web.Response, web.NetError>)
+}
+
+pub fn move_init(move p: MoveProps) -> MoveState {
+    MoveState { board_id: p.board_id, task_id: p.task_id, status: move p.status, busy: false, error: "" }
+}
+
+pub fn move_on(mut s: MoveState, move msg: MoveMsg, mut cmds: web.Cmds<MoveMsg>) {
+    match move msg {
+        .Move(direction) => {
+            if s.busy { return }
+            s.busy = true
+            s.error = ""
+            let url = "/api/boards/${s.board_id}/tasks/${s.task_id}/move"
+            let _ = cmds.fetch(web.Request.post_json(url, MoveTask { direction }))
+        },
+        .Moved(result) => {
+            s.busy = false
+            match result {
+                .Ok(reply) => {
+                    if reply.status == 200u16 {
+                        cmds.reload()
+                    } else {
+                        s.error = "Move failed (${reply.status})"
+                    }
+                },
+                .Err(_) => { s.error = "Move failed: could not reach the server" },
+            }
+        },
+    }
+}
+
+pub fn move_listen(_s: MoveState, mut sub: web.Subs<MoveMsg>) {
+    sub.responses { _id, move result => .Moved(move result) }
+}
+
+pub fn move_draw(s: MoveState, mut v: web.View<MoveMsg>) {
+    v.div(class: "move") { v =>
+        v.button(
+            "left",
+            "←",
+            .Move("left"),
+            class: "move__btn",
+            label: "Move task left",
+            disabled: s.busy || s.status == STATUS_TODO,
+        )
+        v.span(class: "move__status") { v => v.text(status_label(s.status)) }
+        v.button(
+            "right",
+            "→",
+            .Move("right"),
+            class: "move__btn",
+            label: "Move task right",
+            disabled: s.busy || s.status == STATUS_DONE,
+        )
+        if !s.error.is_empty() {
+            v.span(class: "move__error") { v => v.text(s.error) }
+        }
+    }
+}
+
+pub fn move_app() -> web.App<MoveState, MoveMsg, MoveProps> {
+    web.App.from("task-move", move_init, move_draw, move_on).listen(move_listen)
+}
+
+@export("bw_call")
+pub fn bw_call(op: u32, h: u64, arg: u32, input: [u8], mut out: [u8]) -> u64 {
+    web.host.dispatch(move_app(), op, h, arg, input, mut out)
+}

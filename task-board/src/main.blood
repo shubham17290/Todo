@@ -1,0 +1,163 @@
+/// Entry point: start the server and register routes.
+/// Route handlers live in `src/routes/`, pages in `src/pages/`, SQL in `src/db/`.
+namespace task_board
+
+priv const R_HOME: u32 = 1u32
+priv const R_BOARD_PAGE: u32 = 2u32
+priv const R_BOARD_CREATE_FORM: u32 = 3u32
+priv const R_TASK_CREATE_FORM: u32 = 4u32
+priv const R_ASSET: u32 = 5u32
+priv const R_HEALTH: u32 = 6u32
+priv const R_API_BOARDS: u32 = 10u32
+priv const R_API_BOARD_CREATE: u32 = 11u32
+priv const R_API_BOARD: u32 = 12u32
+priv const R_API_BOARD_DELETE: u32 = 13u32
+priv const R_API_TASKS: u32 = 20u32
+priv const R_API_TASK_CREATE: u32 = 21u32
+priv const R_API_TASK_PATCH: u32 = 22u32
+priv const R_API_TASK_MOVE: u32 = 23u32
+priv const R_API_TASK_DELETE: u32 = 24u32
+
+/// Command-line flags for the task board server.
+@derive(cli.Command)
+pub struct Args {
+    @cli.Command(long: "port", help: "TCP port to bind on loopback (0 = ephemeral)", default: "8546")
+    pub port: u16
+    @cli.Command(long: "root", help: "task-board directory (holds public/ and data/)", default: ".")
+    pub root: str
+    @cli.Command(long: "db", help: "SQLite database path (default: <root>/data/app.db)", default: "")
+    pub db: str
+}
+
+/// Where static assets live, provided once at startup.
+pub shareable service Cfg {
+    fn public_dir() -> str
+}
+
+pub layer Cfg.Live(public_dir: str): Cfg {
+    fn public_dir() -> str { public_dir.clone() }
+}
+
+priv fn serve_asset(req: http.Request, name: str) -> http.Response needs { std.sys.Fs, Cfg } {
+    if !web.http.is_safe_asset_name(name) { return http.Response.status(400u16) }
+    match name {
+        "styles.css" | "task_move.wasm" | "blood-tap.min.js" | "blood-boot.min.js"
+        | "blood-net.min.js" | "blood-motion.min.js" =>
+            web.http.serve_file_request(req, "${Cfg.public_dir()}/${name}", true),
+        _ => http.Response.status(404u16),
+    }
+}
+
+priv fn handle_home() -> http.Response needs { sql.Db } {
+    let boards = list_boards() catch { _ => return json_error(500u16, "db error") }
+    render_board_list(boards)
+}
+
+priv fn handle_board_page(req: http.Request) -> http.Response needs { sql.Db } {
+    let .Some(id) = parse_id(req.param(0u64) ?? "") else {
+        return render_not_found("That board")
+    }
+    let board = get_board(id) catch { _ => return json_error(500u16, "db error") }
+    let .Some(b) = board else { return render_not_found("That board") }
+    let tasks = list_tasks(id) catch { _ => return json_error(500u16, "db error") }
+    render_board(b, tasks)
+}
+
+/// Plain HTML form POST from the board list page (works with 0 JS).
+priv fn handle_create_board_form(req: http.Request) -> http.Response needs { sql.Db, std.sys.Clock } {
+    if !web.http.check_csrf(req, "") {
+        return http.Response.text(403u16, "CSRF check failed")
+    }
+    let pairs = http.Form.parse(std.text.from_utf8_lossy(req.body_bytes()))
+    let .Some(name) = clean_text(http.Form.get_cloned(pairs, "name") ?? "") else {
+        return web.http.see_other("/")
+    }
+    let board = create_board(name) catch { _ => return json_error(500u16, "db error") }
+    web.http.see_other("/boards/${board.id}")
+}
+
+/// Plain HTML form POST from the board page (works with 0 JS).
+priv fn handle_create_task_form(req: http.Request) -> http.Response needs { sql.Db, std.sys.Clock } {
+    if !web.http.check_csrf(req, "") {
+        return http.Response.text(403u16, "CSRF check failed")
+    }
+    let .Some(board_id) = parse_id(req.param(0u64) ?? "") else {
+        return render_not_found("That board")
+    }
+    let pairs = http.Form.parse(std.text.from_utf8_lossy(req.body_bytes()))
+    if clean_text(http.Form.get_cloned(pairs, "title") ?? "") is .Some(title) {
+        let _ = create_task(board_id, title) catch { _ => return json_error(500u16, "db error") }
+    }
+    web.http.see_other("/boards/${board_id}")
+}
+
+pub layer Exchange: http.Exchange needs { sql.Db, Cfg, std.sys.Fs, std.sys.Clock } {
+    fn routes(mut b: http.RouterBuilder) fails { http.RouteConflict } {
+        b.add(.Get, "/", R_HOME)?
+        b.add(.Get, "/boards/{id}", R_BOARD_PAGE)?
+        b.add(.Post, "/boards", R_BOARD_CREATE_FORM)?
+        b.add(.Post, "/boards/{id}/tasks", R_TASK_CREATE_FORM)?
+        b.add(.Get, "/assets/{name}", R_ASSET)?
+        b.add(.Get, "/__health", R_HEALTH)?
+        b.add(.Get, "/api/boards", R_API_BOARDS)?
+        b.add(.Post, "/api/boards", R_API_BOARD_CREATE)?
+        b.add(.Get, "/api/boards/{id}", R_API_BOARD)?
+        b.add(.Delete, "/api/boards/{id}", R_API_BOARD_DELETE)?
+        b.add(.Get, "/api/boards/{id}/tasks", R_API_TASKS)?
+        b.add(.Post, "/api/boards/{id}/tasks", R_API_TASK_CREATE)?
+        b.add(.Patch, "/api/boards/{id}/tasks/{task_id}", R_API_TASK_PATCH)?
+        b.add(.Post, "/api/boards/{id}/tasks/{task_id}/move", R_API_TASK_MOVE)?
+        b.add(.Delete, "/api/boards/{id}/tasks/{task_id}", R_API_TASK_DELETE)?
+    }
+
+    fn handle(meta: http.RequestMeta, mut req: http.Request, _body: http.CompletedBody) -> http.Outcome {
+        if http.unmatched_response(req) is .Some(r) { return .Reply(move r) }
+        let rid = meta.route_id
+        if rid == R_HEALTH { return .Reply(http.Response.ok("ok")) }
+        if rid == R_HOME { return .Reply(handle_home()) }
+        if rid == R_BOARD_PAGE { return .Reply(handle_board_page(req)) }
+        if rid == R_BOARD_CREATE_FORM { return .Reply(handle_create_board_form(req)) }
+        if rid == R_TASK_CREATE_FORM { return .Reply(handle_create_task_form(req)) }
+        if rid == R_ASSET { return .Reply(serve_asset(req, req.param(0u64) ?? "")) }
+        if rid == R_API_BOARDS { return .Reply(handle_list_boards()) }
+        if rid == R_API_BOARD_CREATE { return .Reply(handle_create_board(req)) }
+        if rid == R_API_BOARD { return .Reply(handle_get_board(req)) }
+        if rid == R_API_BOARD_DELETE { return .Reply(handle_delete_board(req)) }
+        if rid == R_API_TASKS { return .Reply(handle_list_tasks(req)) }
+        if rid == R_API_TASK_CREATE { return .Reply(handle_create_task(req)) }
+        if rid == R_API_TASK_PATCH { return .Reply(handle_patch_task(req)) }
+        if rid == R_API_TASK_MOVE { return .Reply(handle_move_task(req)) }
+        if rid == R_API_TASK_DELETE { return .Reply(handle_delete_task(req)) }
+        .Reply(http.Response.status(404u16))
+    }
+
+    fn on_close(_meta: http.RequestMeta, _reason: http.StreamCloseReason) {}
+}
+
+pub fn main() -> u8 fails { std.sys.IoError, sql.Error, http.RouteConflict } {
+    provide { std.sys.Host } {
+        std.sys.Process.ignore_sigpipe()
+        let args = cli.parse_self<Args>() catch { u => return cli.report(move u) }
+        let db_path = if args.db.is_empty() { "${args.root}/data/app.db" } else { args.db }
+        provide {
+            Cfg.Live("${args.root}/public"),
+            sql.sqlite.Open(db_path, readers: 2u64, busy_ms: 5000u64),
+            http.WorkerLane.None,
+            http.PipeLane.None,
+            http.SseHub.Memory(.{}),
+            http.Ticker.None,
+            Exchange,
+        } {
+            init_db()?
+            let (srv, handle) = http.BoundServer.bind(.{
+                addr: http.LOOPBACK,
+                port: args.port,
+                drain_ms: 2000u64,
+            })?
+            defer handle.release()
+            std.sys.Stdio.eprintln("task-board listening on http://127.0.0.1:${srv.port()}")
+            srv.run()?
+        }
+        0u8
+    }
+}

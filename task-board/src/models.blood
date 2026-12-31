@@ -1,0 +1,84 @@
+/// Shared domain types. DB, routes, pages and the island all use these
+/// same `Board` / `Task` types (one definition, no copies).
+namespace task_board
+
+pub const STATUS_TODO: str = "todo"
+pub const STATUS_DOING: str = "doing"
+pub const STATUS_DONE: str = "done"
+
+/// Column order on the board, left to right.
+pub fn status_columns() -> Vec<str> {
+    [STATUS_TODO, STATUS_DOING, STATUS_DONE]
+}
+
+pub fn status_label(status: str) -> str {
+    match status {
+        "todo" => "To do",
+        "doing" => "Doing",
+        "done" => "Done",
+        _ => status.clone(),
+    }
+}
+
+pub fn valid_status(status: str) -> bool {
+    status == STATUS_TODO || status == STATUS_DOING || status == STATUS_DONE
+}
+
+/// Next column to the right, or the same status at the right edge.
+pub fn status_right(status: str) -> str {
+    match status {
+        "todo" => STATUS_DOING,
+        "doing" => STATUS_DONE,
+        _ => STATUS_DONE,
+    }
+}
+
+/// Next column to the left, or the same status at the left edge.
+pub fn status_left(status: str) -> str {
+    match status {
+        "done" => STATUS_DOING,
+        "doing" => STATUS_TODO,
+        _ => STATUS_TODO,
+    }
+}
+
+@derive(Eq, Show, std.Json, sql.Row)
+pub struct Board {
+    pub id: i64
+    pub name: str
+    pub created_at: i64
+}
+
+@derive(Eq, Show, std.Json, sql.Row)
+pub struct Task {
+    pub id: i64
+    pub board_id: i64
+    pub title: str
+    pub status: str
+    pub created_at: i64
+}
+
+/// `POST /api/boards` body.
+@derive(Eq, Show, std.Json)
+pub struct NewBoard {
+    pub name: str = ""
+}
+
+/// `POST /api/boards/{id}/tasks` body.
+@derive(Eq, Show, std.Json)
+pub struct NewTask {
+    pub title: str = ""
+}
+
+/// `PATCH /api/boards/{id}/tasks/{task_id}` body. Empty means "leave as is".
+@derive(Eq, Show, std.Json)
+pub struct PatchTask {
+    pub title: str = ""
+    pub status: str = ""
+}
+
+/// `POST /api/boards/{id}/tasks/{task_id}/move` body.
+@derive(Eq, Show, std.Json)
+pub struct MoveTask {
+    pub direction: str = ""
+}

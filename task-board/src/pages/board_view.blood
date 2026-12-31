@@ -1,0 +1,71 @@
+/// Server-rendered board page (`GET /boards/{id}`): three columns rendered
+/// on the server. The only island is each task's Move buttons.
+namespace task_board
+
+priv fn draw_column(board: Board, tasks: Vec<Task>, status: str, mut v: web.View<()>) {
+    v.section(class: "column", label: status_label(status)) { v =>
+        v.h2(class: "column__title") { v => v.text(status_label(status)) }
+        let shown: u64 = 0u64
+        for i in 0..tasks.len() {
+            let task = tasks[i]
+            if task.status != status { continue }
+            shown += 1u64
+            let card_key = "task-${task.id}"
+            v.el("article", key: card_key, class: "card") { v =>
+                v.p(class: "card__title") { v => v.text(task.title) }
+                v.mount(
+                    move_app().with(MoveProps {
+                        board_id: board.id,
+                        task_id: task.id,
+                        status: task.status.clone(),
+                    }),
+                    src: "/assets/task_move.wasm",
+                    class: "island-host",
+                )
+            }
+        }
+        if shown == 0u64 {
+            v.p(class: "empty") { v => v.text("Nothing here.") }
+        }
+    }
+}
+
+pub fn render_board(board: Board, tasks: Vec<Task>) -> http.Response {
+    web.http.page(page_head(board.name.clone(), true), .Island) { v =>
+        v.main(class: "page") { v =>
+            v.header(class: "topbar") { v =>
+                v.link("/", class: "back-link") { v => v.text("← All boards") }
+                v.h1 { v => v.text(board.name) }
+            }
+            v.form("new-task", "/boards/${board.id}/tasks", { move _f => () }) { v =>
+                v.class("create-form")
+                v.field(
+                    "title",
+                    "Task title",
+                    "",
+                    name: "title",
+                    class: "create-form__input",
+                    placeholder: "New task title",
+                    required: true,
+                ) { move _val => () }
+                v.submit("Add task", class: "btn")
+            }
+            v.div(class: "columns") { v =>
+                for status in status_columns() {
+                    draw_column(board, tasks, status, mut v)
+                }
+            }
+        }
+    }
+}
+
+pub fn render_not_found(what: str) -> http.Response {
+    let resp = web.http.page(page_head("Not found", false), .Static) { v =>
+        v.main(class: "page") { v =>
+            v.h1 { v => v.text("Not found") }
+            v.p { v => v.text("${what} does not exist.") }
+            v.link("/", class: "back-link") { v => v.text("← All boards") }
+        }
+    }
+    resp
+}

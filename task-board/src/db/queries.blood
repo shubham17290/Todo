@@ -1,0 +1,97 @@
+/// All SQL for boards and tasks: insert, list, update, delete.
+/// Route handlers only read the request, call one of these, and return a page/JSON.
+namespace task_board
+
+priv fn now_ms() -> i64 needs { std.sys.Clock } {
+    std.sys.Clock.wall().ns / 1_000_000i64
+}
+
+// ---- Boards ---------------------------------------------------------------
+
+pub fn create_board(name: str) -> Board needs { sql.Db, std.sys.Clock } fails { sql.Error } {
+    let created_at = now_ms()
+    // RETURNING (not last_insert_rowid): the pool may serve the next
+    // statement from a different connection.
+    sql.returning_one<Board>(
+        "INSERT INTO boards (name, created_at) VALUES (?, ?) RETURNING id, name, created_at",
+        [sql.text(name), sql.int(created_at)],
+    )?
+}
+
+pub fn list_boards() -> Vec<Board> needs { sql.Db } fails { sql.Error } {
+    sql.query_as<Board>("SELECT id, name, created_at FROM boards ORDER BY id ASC", [])?
+}
+
+pub fn get_board(id: i64) -> Option<Board> needs { sql.Db } fails { sql.Error } {
+    sql.query_opt<Board>(
+        "SELECT id, name, created_at FROM boards WHERE id = ?",
+        [sql.int(id)],
+    )?
+}
+
+/// Deletes the board and all of its tasks. Returns false if no such board.
+pub fn delete_board(id: i64) -> bool needs { sql.Db } fails { sql.Error } {
+    if get_board(id)? is .None { return false }
+    let _ = sql.exec("DELETE FROM tasks WHERE board_id = ?", [sql.int(id)])?
+    let _ = sql.exec("DELETE FROM boards WHERE id = ?", [sql.int(id)])?
+    true
+}
+
+// ---- Tasks ----------------------------------------------------------------
+
+pub fn create_task(board_id: i64, title: str) -> Task needs { sql.Db, std.sys.Clock } fails { sql.Error } {
+    let created_at = now_ms()
+    sql.returning_one<Task>(
+        "INSERT INTO tasks (board_id, title, status, created_at) VALUES (?, ?, ?, ?) RETURNING id, board_id, title, status, created_at",
+        [sql.int(board_id), sql.text(title), sql.text(STATUS_TODO), sql.int(created_at)],
+    )?
+}
+
+pub fn list_tasks(board_id: i64) -> Vec<Task> needs { sql.Db } fails { sql.Error } {
+    sql.query_as<Task>(
+        "SELECT id, board_id, title, status, created_at FROM tasks WHERE board_id = ? ORDER BY id ASC",
+        [sql.int(board_id)],
+    )?
+}
+
+pub fn get_task(board_id: i64, task_id: i64) -> Option<Task> needs { sql.Db } fails { sql.Error } {
+    sql.query_opt<Task>(
+        "SELECT id, board_id, title, status, created_at FROM tasks WHERE board_id = ? AND id = ?",
+        [sql.int(board_id), sql.int(task_id)],
+    )?
+}
+
+/// Updates title and/or status. Empty title / empty status leave that field as is.
+/// Returns `.None` when the task does not exist on this board.
+pub fn update_task(board_id: i64, task_id: i64, title: str, status: str) -> Option<Task> needs { sql.Db } fails { sql.Error } {
+    let .Some(task) = get_task(board_id, task_id)? else { return .None }
+    let next_title = if title.is_empty() { task.title.clone() } else { title.clone() }
+    let next_status = if status.is_empty() { task.status.clone() } else { status.clone() }
+    let _ = sql.exec(
+        "UPDATE tasks SET title = ?, status = ? WHERE board_id = ? AND id = ?",
+        [sql.text(next_title), sql.text(next_status), sql.int(board_id), sql.int(task_id)],
+    )?
+    get_task(board_id, task_id)?
+}
+
+/// Moves a task one column left or right ("left" / "right").
+/// At the edge column the task stays where it is. `.None` if not found.
+pub fn move_task(board_id: i64, task_id: i64, direction: str) -> Option<Task> needs { sql.Db } fails { sql.Error } {
+    let .Some(task) = get_task(board_id, task_id)? else { return .None }
+    let next_status = if direction == "left" {
+        status_left(task.status)
+    } else {
+        status_right(task.status)
+    }
+    update_task(board_id, task_id, "", next_status)?
+}
+
+/// Returns false if no such task on this board.
+pub fn delete_task(board_id: i64, task_id: i64) -> bool needs { sql.Db } fails { sql.Error } {
+    if get_task(board_id, task_id)? is .None { return false }
+    let _ = sql.exec(
+        "DELETE FROM tasks WHERE board_id = ? AND id = ?",
+        [sql.int(board_id), sql.int(task_id)],
+    )?
+    true
+}
