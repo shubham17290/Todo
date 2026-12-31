@@ -1,5 +1,9 @@
 # task-board
 
+The app inside [Todo](../README.md) — see the root README for the feature
+list, architecture diagram and API reference. This file covers the layout
+and build/run details.
+
 A task board in [Blood](https://github.com/anomalyco/blood) 0.0.28 with
 [blood-web](https://github.com/anomalyco/blood-web) islands: boards and tasks
 in SQLite, pages rendered on the server, and a single small WASM island for
@@ -92,3 +96,8 @@ Task status is one of `todo`, `doing`, `done`. Moving at the edge column
 leaves the task where it is.
 
 Pages: `GET /` (board list), `GET /boards/{id}` (three columns + Move island).
+
+## License
+
+[MIT](../LICENSE) © Shubham Maurya. The vendored blood-web JS runtime in
+`public/` is MIT-licensed by its authors — see `public/BLOOD-WEB-LICENSE`.

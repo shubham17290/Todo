@@ -1,0 +1,10 @@
+version: 2
+updates:
+  # Keep GitHub Actions versions current. Blood dependencies are pinned in
+  # task-board/package.lock and updated manually with the toolchain.
+  - package-ecosystem: "github-actions"
+    directory: "/"
+    schedule:
+      interval: "weekly"
+    commit-message:
+      prefix: "ci"

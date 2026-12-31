@@ -1,0 +1,14 @@
+# OS / editor
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/
+*.swp
+
+# Local databases and build output (also covered in task-board/.gitignore)
+*.db
+*.db-journal
+*.db-wal
+*.db-shm
+target/
+*.wasm
